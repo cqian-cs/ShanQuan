@@ -23,7 +23,8 @@ classifiers = [
 ]
 dependencies = [
   "aiohttp>=3.9",
-  "orjson>=3.9"
+  "orjson>=3.9",
+  "tqdm>=4.14.0"
 ]
 
 [project.urls]
@@ -36,6 +37,14 @@ path = "src/shanquan.py"
 
 [tool.hatch.build.targets.wheel]
 only-include = ["src/shanquan.py"]
+core-metadata-version = "2.4"
 
-[tool.hatch.build.targets.wheel.sources]
-"src" = ""
+
+# hatchling >= 1.30 defaults to Core Metadata 2.5, which twine/PyPI still reject.
+# Emit 2.4 until the index accepts 2.5.
+
+[tool.hatch.build.targets.sdist]
+core-metadata-version = "2.4"
+
+#[tool.hatch.build.targets.wheel.sources]
+#"src" = ""

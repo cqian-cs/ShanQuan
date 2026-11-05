@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026-present cqian-cs <cqian.cs@qq.com>
 #
 # SPDX-License-Identifier: MIT
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 import asyncio
 import os
@@ -13,7 +13,7 @@ from typing import Dict, Any, List, Optional, AsyncIterator,AsyncGenerator, NotR
 import concurrent.futures
 import aiohttp
 import orjson
-import ast
+import tqdm
 import inspect
 
 class FunctionCall(TypedDict):
@@ -510,6 +510,129 @@ class Batch:
 _session: Optional[aiohttp.ClientSession] = None
 
 @api()
+async def download_file(
+    url: str,
+    path_save: str,
+    method: str = "GET",
+    *,
+    params: Optional[Dict[str, Any]] = None,
+    json: Optional[Dict[str, Any]] = None,
+    data: Any = None,
+    headers: Optional[Dict[str, Any]] = None,
+    max_retries: int = 3,
+    timeout: float = 60.0,
+    chunk_size: int = 64 * 1024,
+    url_transformer: Optional[Callable[[str], str]] = None,
+    show_progress: bool = True,
+    desc: Optional[str] = None,
+) -> Dict[str, Any]:
+    global _session
+    if _session is None or _session.closed:
+        connector = aiohttp.TCPConnector(
+            limit=1000,
+            limit_per_host=200,
+            force_close=False,
+            enable_cleanup_closed=True,
+        )
+        _session = aiohttp.ClientSession(connector=connector)
+
+    final_url = url_transformer(url) if url_transformer else url
+    client_timeout = aiohttp.ClientTimeout(total=timeout)
+
+    async def do_download() -> Dict[str, Any]:
+        tmp_path = f"{path_save}.part"
+        try:
+            async with _session.request(
+                method,
+                final_url,
+                params=params,
+                json=json,
+                data=data,
+                headers=headers,
+                timeout=client_timeout,
+            ) as response:
+                try:
+                    if not (200 <= response.status < 300):
+                        text = await response.text()
+                        retryable = response.status in (429, 403, 500, 502, 503, 504)
+                        return {
+                            'suc': False,
+                            'retry': retryable,
+                            'data': '',
+                            'msg': f'HTTP {response.status}: {text[:100]}',
+                            'url': str(response.url),
+                        }
+
+                    # 总大小（可能为 None）
+                    total = response.content_length
+                    if total is None:
+                        # 尝试从 header 拿
+                        cl = response.headers.get('Content-Length')
+                        total = int(cl) if cl and cl.isdigit() else None
+
+                    # 确保目录存在
+                    os.makedirs(os.path.dirname(os.path.abspath(path_save)) or ".", exist_ok=True)
+
+                    pbar = tqdm.tqdm(
+                        total=total,
+                        unit='B',
+                        unit_scale=True,
+                        unit_divisor=1024,
+                        desc=desc or os.path.basename(path_save),
+                        disable=not show_progress,
+                    )
+
+                    try:
+                        with open(tmp_path, 'wb') as f:
+                            async for chunk in response.content.iter_chunked(chunk_size):
+                                f.write(chunk)
+                                pbar.update(len(chunk))
+                    finally:
+                        pbar.close()
+
+                    # 下载完成后原子替换
+                    os.replace(tmp_path, path_save)
+
+                    return {
+                        'suc': True,
+                        'data': path_save,
+                        'msg': 'ok',
+                        'url': str(response.url),
+                    }
+
+                except Exception:
+                    response.close()
+                    raise
+
+        except asyncio.TimeoutError:
+            return {'suc': False, 'retry': True, 'data': '', 'msg': 'Timeout', 'url': final_url}
+        except aiohttp.ClientError as e:
+            return {'suc': False, 'retry': True, 'data': '', 'msg': f'Network Error: {str(e)[:50]}', 'url': final_url}
+        except Exception as e:
+            return {'suc': False, 'retry': False, 'data': '', 'msg': f'Unexpected: {str(e)[:50]}', 'url': final_url}
+        finally:
+            # 清理残留临时文件（失败时）
+            if os.path.exists(tmp_path) and not os.path.exists(path_save):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+
+    last_error = ""
+    for attempt in range(max_retries + 1):
+        ret = await do_download()
+        if ret['suc']:
+            return ret
+        if not ret.get('retry', False):
+            return ret
+        last_error = ret['msg']
+        if attempt < max_retries:
+            wait_time = (2 ** attempt) + random.uniform(0, 1)
+            await asyncio.sleep(wait_time)
+
+    return {'suc': False, 'data': '', 'msg': f'Failed after retries: {last_error}', 'url': final_url}
+
+@api()
 async def fetch_text(
     url: str,
     method: str = "GET",
@@ -548,7 +671,7 @@ async def fetch_text(
                 try:
                     if 200 <= response.status < 300:
                         resp_data = await response.text()
-                        return {'suc': True, 'data': resp_data, 'msg': 'ok'}
+                        return {'suc': True, 'data': resp_data, 'msg': 'ok', 'url': str(response.url)}
                     elif response.status in (429, 403, 500, 502, 503, 504):
                         text = await response.text()
                         return {'suc': False, 'retry': True, 'data': '', 'msg': f'HTTP {response.status}: {text[:50]}'}
