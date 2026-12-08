@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026-present cqian-cs <cqian.cs@qq.com>
 #
 # SPDX-License-Identifier: MIT
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 
 import asyncio
 import os
@@ -9,7 +9,17 @@ import time
 import random
 import traceback
 import copy
-from typing import Dict, Any, List, Optional, AsyncIterator,AsyncGenerator, NotRequired, TypedDict, Literal, Callable, Union
+import sys
+
+if sys.version_info >= (3, 11):
+    from typing import NotRequired, TypedDict
+else:
+    from typing_extensions import NotRequired, TypedDict
+from typing import (
+    Dict, Any, List, Optional,
+    AsyncIterator, AsyncGenerator,
+    Literal, Callable, Union,
+)
 import concurrent.futures
 import aiohttp
 import orjson
